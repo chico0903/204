@@ -41,6 +41,10 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
 .opt{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--ln);border-radius:8px;margin-bottom:6px;cursor:pointer}
 .opt small{color:var(--mu);display:block}
 #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000b;z-index:10;font-size:16px}
+.tabs{display:flex;border-bottom:1px solid var(--ln);position:sticky;top:0;background:var(--pn);z-index:2}
+.tabs button{flex:1;border:0;border-radius:0;background:none;padding:11px 4px;color:var(--mu)}
+.tabs button.on{color:var(--tx);font-weight:700;box-shadow:inset 0 -2px var(--ac)}
+#toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#000d;color:#fff;padding:9px 16px;border-radius:10px;display:none;z-index:12}
 @media(max-width:760px){main{flex-direction:column}aside{width:100%;height:38%;border-left:0;border-top:1px solid var(--ln)}}
 </style>
 </head>
@@ -74,6 +78,7 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
     <div id="hint">이미지를 <b>Ctrl+V</b>로 붙여넣거나<br>여기로 끌어다 놓으세요</div>
   </div>
   <aside>
+    <div class="tabs" id="tabs"><button data-t="edit" class="on">편집</button><button data-t="pen">펜</button><button data-t="cut">영역 지우기</button></div>
     <section id="props"></section>
     <section><h3>레이어 (위가 앞쪽)</h3><div id="layers"></div></section>
   </aside>
@@ -87,7 +92,7 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
     <input type="range" id="tol" min="5" max="150" value="40" style="width:100%"></div></label>
   <div class="btns" style="justify-content:flex-end;margin-top:12px"><button id="mCancel">취소</button><button class="pri" id="mOk">추가</button></div>
 </div></div>
-<div id="busy">처리 중…</div>
+<div id="busy">처리 중…</div><div id="toast"></div>
 <div id="resume"><span>이전에 작업하던 내용이 있어요. 이어서 할까요?</span>
   <button class="pri" id="rYes">이어서 하기</button><button id="rNo">새로 시작</button></div>
 <style>
@@ -99,6 +104,7 @@ const $=s=>document.querySelector(s);
 const cv=$('#cv'),ctx=cv.getContext('2d');
 const FONTS={'고딕':'"Noto Sans KR","Malgun Gothic",sans-serif','명조':'"Noto Serif KR",Batang,serif','고정폭':'monospace','손글씨':'cursive'};
 let W=1920,H=1080,S=1,objs=[],sel=null,hist=[],uid=1,drag=null,pend=null;
+let tool='sel',tab='edit',cutTool='lasso',region=null,rr=null,pen={kind:'pen',c:'#111827',s:8};
 const HS=[[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
 
 /* ---------- 렌더링 ---------- */
@@ -108,19 +114,24 @@ function draw(ui=true){
   ctx.fillRect(0,0,W,H);
   for(const o of objs){if(o.hidden)continue;
     ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.r);ctx.globalAlpha=o.op;
-    if(o.t==='img')ctx.drawImage(o.img,-o.w/2,-o.h/2,o.w,o.h);
-    else if(o.t==='rect'){ctx.fillStyle=o.c;ctx.fillRect(-o.w/2,-o.h/2,o.w,o.h)}
-    else if(o.t==='ell'){ctx.fillStyle=o.c;ctx.beginPath();ctx.ellipse(0,0,o.w/2,o.h/2,0,0,7);ctx.fill()}
-    else{ctx.fillStyle=o.c;ctx.font=`bold ${o.s}px ${FONTS[o.f]}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text,0,0)}
+    drawBody(ctx,o);ctx.restore()}
+  if(drag&&drag.m==='pen'){ctx.save();paintStroke(ctx,drag.pts,pen.kind,pen.c,pen.s);ctx.restore()}
+  if(ui&&region){
+    ctx.save();ctx.beginPath();region.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
+    ctx.fillStyle='rgba(139,92,246,.18)';ctx.fill();ctx.lineWidth=2/S;ctx.strokeStyle='#000';ctx.stroke();
+    ctx.strokeStyle='#fff';ctx.setLineDash([8/S,8/S]);ctx.stroke();ctx.restore()}
+  if(ui&&tool==='rect'&&rr&&region){
+    ctx.save();ctx.fillStyle='#fff';ctx.strokeStyle='#8b5cf6';ctx.lineWidth=2/S;
+    for(const[hx,hy]of HS){const q=rrPt(hx,hy);ctx.beginPath();ctx.rect(q[0]-5/S,q[1]-5/S,10/S,10/S);ctx.fill();ctx.stroke()}
     ctx.restore()}
-  if(ui&&sel&&!sel.hidden)drawSel();
+  if(ui&&sel&&!sel.hidden&&tool!=='pen')drawSel();
 }
 function drawSel(){
   const o=sel,k=1/S;ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.r);
   ctx.lineWidth=2*k;ctx.strokeStyle=o.locked?'#f59e0b':'#8b5cf6';
   if(o.locked)ctx.setLineDash([8*k,6*k]);
   ctx.strokeRect(-o.w/2,-o.h/2,o.w,o.h);ctx.setLineDash([]);
-  if(!o.locked){
+  if(!o.locked&&tool==='sel'){
     ctx.beginPath();ctx.moveTo(0,-o.h/2);ctx.lineTo(0,-o.h/2-32*k);ctx.stroke();
     ctx.fillStyle='#fff';
     for(const[hx,hy]of HS){ctx.beginPath();ctx.arc(hx*o.w/2,hy*o.h/2,6*k,0,7);ctx.fill();ctx.stroke()}
@@ -137,10 +148,10 @@ function add(o){
   objs.push(o);push();select(o);
 }
 function addImg(img,name){const k=Math.min(1,W*.6/img.width,H*.6/img.height);add({t:'img',img,w:img.width*k,h:img.height*k,name:name||'이미지'})}
-const NAMES={rect:'사각형',ell:'원',text:'텍스트',img:'이미지'};
+const NAMES={rect:'사각형',ell:'원',text:'텍스트',img:'이미지',stroke:'그리기'};
 function select(o){sel=o||null;panel();layers();draw()}
 function push(){hist.push(objs.map(o=>({...o})));if(hist.length>60)hist.shift();save()}
-function undo(){if(hist.length<2)return;hist.pop();objs=hist[hist.length-1].map(o=>({...o}));sel=null;panel();layers();draw()}
+function undo(){if(hist.length<2)return;hist.pop();objs=hist[hist.length-1].map(o=>({...o}));sel=null;region=null;panel();layers();draw()}
 function del(o){objs=objs.filter(x=>x!==o);if(sel===o)sel=null;push();panel();layers();draw()}
 function dup(o){const c={...o,id:uid++,x:o.x+30,y:o.y+30,locked:false,name:(o.name||NAMES[o.t])+' 복사'};objs.push(c);push();select(c)}
 function move(o,d){const i=objs.indexOf(o),j=i+d;if(j<0||j>=objs.length)return;[objs[i],objs[j]]=[objs[j],objs[i]];push();layers();draw()}
@@ -149,9 +160,23 @@ function toggle(o,k){o[k]=!o[k];push();layers();panel();draw()}
 /* ---------- 포인터 조작 ---------- */
 const pos=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/S,y:(e.clientY-r.top)/S}};
 function toLocal(o,p){const dx=p.x-o.x,dy=p.y-o.y,c=Math.cos(-o.r),s=Math.sin(-o.r);return{x:dx*c-dy*s,y:dx*s+dy*c}}
-function hit(p){for(let i=objs.length-1;i>=0;i--){const o=objs[i];if(o.hidden)continue;const l=toLocal(o,p);if(Math.abs(l.x)<=o.w/2&&Math.abs(l.y)<=o.h/2)return o}return null}
+function hit(p){for(let i=objs.length-1;i>=0;i--){const o=objs[i];if(o.hidden)continue;const l=toLocal(o,p);
+  if(Math.abs(l.x)>o.w/2||Math.abs(l.y)>o.h/2)continue;
+  if(o.t==='stroke'&&!nearStroke(o,l))continue;
+  return o}return null}
+function dseg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy;let t=L?((p.x-a[0])*dx+(p.y-a[1])*dy)/L:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p.x-a[0]-t*dx,p.y-a[1]-t*dy)}
+function nearStroke(o,l){const P=o.pts.map(q=>[(q[0]-.5)*o.w,(q[1]-.5)*o.h]),tol=Math.max(o.size*(o.kind==='marker'?.9:.6),8/S);
+  for(let i=0;i<P.length;i++)if(dseg(l,P[i],P[i+1]||P[i])<=tol)return true;return false}
 cv.onpointerdown=e=>{
   const p=pos(e),k=1/S;cv.setPointerCapture(e.pointerId);
+  if(tool==='pen'){drag={m:'pen',pts:[[p.x,p.y]]};draw();return}
+  if(tool==='lasso'){if(!sel){const h=hit(p);if(h)select(h)}drag={m:'lasso',pts:[[p.x,p.y]]};region=null;return}
+  if(tool==='rect'){
+    if(!sel){const h=hit(p);if(h)select(h)}
+    if(rr&&region){
+      const hh=rrHit(p);if(hh){drag={m:'rrh',hx:hh[0],hy:hh[1]};return}
+      if(p.x>rr.x0&&p.x<rr.x1&&p.y>rr.y0&&p.y<rr.y1){drag={m:'rrm',dx:p.x-rr.x0,dy:p.y-rr.y0};return}}
+    drag={m:'rect',a:p};rr=null;region=null;return}
   if(sel&&!sel.locked&&!sel.hidden){
     const l=toLocal(sel,p);
     if(Math.hypot(l.x,l.y+sel.h/2+32*k)<14*k){drag={m:'rot'};return}
@@ -162,6 +187,25 @@ cv.onpointerdown=e=>{
 };
 cv.onpointermove=e=>{
   const p=pos(e),o=sel;
+  if(drag&&drag.m==='pen'){const L=drag.pts[drag.pts.length-1];if(Math.hypot(p.x-L[0],p.y-L[1])>1.5/S)drag.pts.push([p.x,p.y]);draw();return}
+  if(drag&&drag.m==='lasso'){drag.pts.push([p.x,p.y]);region=drag.pts;draw();return}
+  if(drag&&drag.m==='rect'){
+    const a=drag.a;let dx=p.x-a.x,dy=p.y-a.y;
+    if(e.shiftKey){const m=Math.max(Math.abs(dx),Math.abs(dy));dx=(dx<0?-1:1)*m;dy=(dy<0?-1:1)*m}
+    setRR(Math.min(a.x,a.x+dx),Math.min(a.y,a.y+dy),Math.max(a.x,a.x+dx),Math.max(a.y,a.y+dy));draw();return}
+  if(drag&&drag.m==='rrh'){
+    let{x0,y0,x1,y1}=rr;
+    if(drag.hx<0)x0=Math.min(p.x,x1-4);if(drag.hx>0)x1=Math.max(p.x,x0+4);
+    if(drag.hy<0)y0=Math.min(p.y,y1-4);if(drag.hy>0)y1=Math.max(p.y,y0+4);
+    setRR(x0,y0,x1,y1);draw();return}
+  if(drag&&drag.m==='rrm'){const w=rr.x1-rr.x0,h=rr.y1-rr.y0,x0=p.x-drag.dx,y0=p.y-drag.dy;setRR(x0,y0,x0+w,y0+h);draw();return}
+  if(!drag&&tool!=='sel'){
+    let c='crosshair';
+    if(tool==='rect'&&rr&&region){
+      const hh=rrHit(p);
+      if(hh)c=hh[0]&&hh[1]?(hh[0]*hh[1]>0?'nwse-resize':'nesw-resize'):hh[0]?'ew-resize':'ns-resize';
+      else if(p.x>rr.x0&&p.x<rr.x1&&p.y>rr.y0&&p.y<rr.y1)c='move'}
+    cv.style.cursor=c;return}
   if(!drag){ // 커서 모양
     let c='default';
     if(o&&!o.locked){const l=toLocal(o,p),k=1/S;
@@ -174,7 +218,14 @@ cv.onpointermove=e=>{
   else resize(e,p);
   drag.moved=1;draw();
 };
-cv.onpointerup=()=>{if(drag&&drag.moved){push()}drag=null};
+cv.onpointerup=()=>{
+  const d=drag;drag=null;if(!d)return;
+  if(d.m==='pen')endPen(d.pts);
+  else if(d.m==='lasso'){if(!region||region.length<3)region=null;draw()}
+  else if(d.m==='rect'){if(!rr||rr.x1-rr.x0<3||rr.y1-rr.y0<3){rr=null;region=null}draw()}
+  else if(d.m==='rrh'||d.m==='rrm')draw();
+  else if(d.moved)push();
+};
 function resize(e,p){
   const{hx,hy,s}=drag,o=sel,l=toLocal(s,p);
   let w=s.w,h=s.h;
@@ -194,12 +245,15 @@ function resize(e,p){
 /* ---------- 패널 ---------- */
 function panel(){
   const o=sel,P=$('#props');
+  if(tab==='pen')return penPanel();
+  if(tab==='cut')return cutPanel();
   if(!o){P.innerHTML=`<h3>선택된 요소 없음</h3><div style="color:var(--mu);font-size:13px;line-height:1.7">요소를 클릭해서 선택하세요.<br>• 모서리 핸들: 비율 유지 크기조절<br>• 변 핸들: 자유 늘이기 (Shift 누르면 비율 고정)<br>• 위쪽 동그라미: 회전 (Shift = 15° 단위)<br>• 방향키 이동, Delete 삭제, Ctrl+D 복제, Ctrl+Z 되돌리기<br>• 🔒 잠근 요소는 선택만 되고 안 움직여요</div>`;return}
   let h=`<h3>${o.name||NAMES[o.t]}</h3>`;
   if(o.t==='text')h+=`<div class="row"><input type="text" value="${o.text.replace(/"/g,'&quot;')}" oninput="sel.text=this.value;meas(sel);draw()" onchange="push()"></div>
   <div class="row"><label>글꼴</label><select oninput="sel.f=this.value;meas(sel);draw()" onchange="push()" style="flex:1">${Object.keys(FONTS).map(f=>`<option ${f===o.f?'selected':''}>${f}</option>`).join('')}</select></div>
   <div class="row"><label>크기</label><input type="range" min="12" max="600" value="${o.s}" oninput="sel.s=+this.value;meas(sel);draw()" onchange="push()"></div>`;
   if(o.t!=='img')h+=`<div class="row"><label>색상</label><input type="color" value="${o.c}" oninput="sel.c=this.value;draw()" onchange="push()"></div>`;
+  if(o.t==='stroke')h+=`<div class="row"><label>굵기</label><input type="range" min="1" max="120" value="${o.size}" oninput="sel.size=+this.value;draw()" onchange="push()"></div>`;
   h+=`<div class="row"><label>투명도</label><input type="range" min="0" max="1" step=".01" value="${o.op}" oninput="sel.op=+this.value;draw()" onchange="push()"></div>
   <div class="row"><label>회전</label><input type="number" value="${Math.round(o.r*180/Math.PI)}" onchange="sel.r=this.value*Math.PI/180;push();draw()"></div>
   <div class="btns">
@@ -213,7 +267,7 @@ function panel(){
 function layers(){
   $('#hint').style.display=objs.length?'none':'block';
   $('#layers').innerHTML=objs.length?[...objs].reverse().map(o=>`<div class="ly ${o===sel?'on':''} ${o.hidden?'off':''}" onclick="select(objs.find(x=>x.id==${o.id}))">
-    <span>${o.t==='img'?'🖼':o.t==='text'?'T':o.t==='rect'?'▭':'◯'} ${o.name||NAMES[o.t]}${o.t==='text'?': '+o.text:''}</span>
+    <span>${o.t==='img'?'🖼':o.t==='text'?'T':o.t==='rect'?'▭':o.t==='stroke'?'✏️':'◯'} ${o.name||NAMES[o.t]}${o.t==='text'?': '+o.text:''}</span>
     <button title="앞으로" onclick="event.stopPropagation();move(find(${o.id}),1)">▲</button>
     <button title="뒤로" onclick="event.stopPropagation();move(find(${o.id}),-1)">▼</button>
     <button title="보기/숨기기" onclick="event.stopPropagation();toggle(find(${o.id}),'hidden')">${o.hidden?'🚫':'👁'}</button>
@@ -273,6 +327,87 @@ async function handleFile(f){if(f&&f.type.startsWith('image'))openModal(await lo
 const reAI=async o=>{const r=await aiCut(o.img);if(r){o.img=r;push();draw()}};
 const reColor=o=>openModal(o.img,o);
 
+/* ---------- 요소 그리기 / 펜 ---------- */
+function drawBody(x,o){
+  if(o.t==='img')x.drawImage(o.img,-o.w/2,-o.h/2,o.w,o.h);
+  else if(o.t==='rect'){x.fillStyle=o.c;x.fillRect(-o.w/2,-o.h/2,o.w,o.h)}
+  else if(o.t==='ell'){x.fillStyle=o.c;x.beginPath();x.ellipse(0,0,o.w/2,o.h/2,0,0,7);x.fill()}
+  else if(o.t==='stroke')paintStroke(x,o.pts.map(q=>[(q[0]-.5)*o.w,(q[1]-.5)*o.h]),o.kind,o.c,o.size);
+  else{x.fillStyle=o.c;x.font=`bold ${o.s}px ${FONTS[o.f]}`;x.textAlign='center';x.textBaseline='middle';x.fillText(o.text,0,0)}
+}
+function paintStroke(x,P,kind,c,s){
+  if(!P.length)return;
+  const path=()=>{x.beginPath();x.moveTo(P[0][0],P[0][1]);if(P.length===1)x.lineTo(P[0][0]+.01,P[0][1]);
+    for(let i=1;i<P.length-1;i++){const a=P[i],b=P[i+1];x.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2)}
+    if(P.length>1)x.lineTo(P[P.length-1][0],P[P.length-1][1])};
+  x.save();x.lineJoin='round';x.lineCap=kind==='marker'?'square':'round';
+  if(kind==='neon'){ // 바깥 빛 + 흰 심지
+    x.strokeStyle=c;x.shadowColor=c;x.shadowBlur=s*2.5;x.lineWidth=s;path();x.stroke();x.stroke();
+    x.shadowBlur=0;x.strokeStyle='#fff';x.lineWidth=Math.max(1,s*.4);path();x.stroke();
+  }else if(kind==='marker'){x.globalAlpha*=.45;x.strokeStyle=c;x.lineWidth=s*1.8;path();x.stroke()}
+  else{x.strokeStyle=c;x.lineWidth=s;path();x.stroke()}
+  x.restore();
+}
+function endPen(P){
+  const s=pen.s,pad=s*3;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(const[q,r]of P){x0=Math.min(x0,q);y0=Math.min(y0,r);x1=Math.max(x1,q);y1=Math.max(y1,r)}
+  x0-=pad;y0-=pad;x1+=pad;y1+=pad;const w=x1-x0,h=y1-y0;
+  add({t:'stroke',x:x0+w/2,y:y0+h/2,w,h,pts:P.map(([q,r])=>[(q-x0)/w,(r-y0)/h]),c:pen.c,size:s,kind:pen.kind,name:{pen:'펜',marker:'마커',neon:'네온'}[pen.kind]});
+}
+
+/* ---------- 영역 지우기 ---------- */
+function raster(o){const k=2,c=document.createElement('canvas');c.width=Math.ceil(o.w*k);c.height=Math.ceil(o.h*k);
+  const x=c.getContext('2d');x.scale(k,k);x.translate(o.w/2,o.h/2);drawBody(x,o);o.img=c;o.t='img'}
+function applyCut(keep){
+  const o=sel;
+  if(!region)return toast('먼저 캔버스에서 영역을 그려주세요');
+  if(!o)return toast('지울 요소를 먼저 선택하세요');
+  if(o.locked)return toast('잠긴 요소예요. 잠금을 해제하세요');
+  if(o.t!=='img')raster(o);
+  const src=o.img,c=document.createElement('canvas');c.width=src.width;c.height=src.height;const x=c.getContext('2d');
+  const poly=region.map(q=>{const l=toLocal(o,{x:q[0],y:q[1]});return[(l.x+o.w/2)*src.width/o.w,(l.y+o.h/2)*src.height/o.h]});
+  const path=()=>{x.beginPath();poly.forEach((q,i)=>i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1]));x.closePath()};
+  if(keep){path();x.fillStyle='#000';x.fill();x.globalCompositeOperation='source-in';x.drawImage(src,0,0)}
+  else{x.drawImage(src,0,0);x.globalCompositeOperation='destination-out';path();x.fill()}
+  o.img=c;region=null;push();panel();layers();draw();
+}
+
+/* ---------- 탭 패널 ---------- */
+function setRR(x0,y0,x1,y1){rr={x0,y0,x1,y1};region=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]}
+function rrPt(hx,hy){return[hx<0?rr.x0:hx>0?rr.x1:(rr.x0+rr.x1)/2,hy<0?rr.y0:hy>0?rr.y1:(rr.y0+rr.y1)/2]}
+function rrHit(p){for(const[hx,hy]of HS){const q=rrPt(hx,hy);if(Math.hypot(p.x-q[0],p.y-q[1])<12/S)return[hx,hy]}return null}
+const SW=['#111827','#ffffff','#ef4444','#f59e0b','#facc15','#22c55e','#38bdf8','#8b5cf6','#ff2bd6'];
+function penPanel(){
+  const K={pen:'펜',marker:'마커',neon:'네온'};
+  $('#props').innerHTML=`<h3>펜</h3>
+  <div class="btns" style="margin-bottom:10px">${Object.entries(K).map(([k,v])=>`<button class="${pen.kind===k?'pri':''}" onclick="pen.kind='${k}';panel()">${v}</button>`).join('')}</div>
+  <div class="row"><label>색상</label><input type="color" value="${pen.c}" oninput="pen.c=this.value;penPrev()"></div>
+  <div class="btns" style="margin-bottom:10px">${SW.map(c=>`<button title="${c}" style="background:${c};width:24px;height:24px;padding:0;border-radius:50%" onclick="pen.c='${c}';panel()"></button>`).join('')}</div>
+  <div class="row"><label>굵기</label><input type="range" min="1" max="120" value="${pen.s}" oninput="pen.s=+this.value;penPrev()"><span id="ps" style="width:28px;text-align:right">${pen.s}</span></div>
+  <canvas id="ppv" width="240" height="64" style="width:100%;border-radius:8px"></canvas>
+  <div style="color:var(--mu);font-size:12px;margin-top:8px;line-height:1.6">캔버스에서 드래그해서 그려요. 그린 선은 하나의 요소가 되어 편집 탭에서 옮기고 크기도 바꿀 수 있어요. 네온은 어두운 배경에서 가장 예뻐요.</div>`;
+  penPrev();
+}
+function penPrev(){
+  const c=$('#ppv');if(!c)return;const x=c.getContext('2d');x.fillStyle=$('#c1').value;x.fillRect(0,0,240,64);
+  const P=[];for(let i=0;i<=40;i++)P.push([20+i*5,32+Math.sin(i/40*Math.PI*2)*14]);
+  paintStroke(x,P,pen.kind,pen.c,Math.min(pen.s,40));if($('#ps'))$('#ps').textContent=pen.s;
+}
+function cutPanel(){
+  $('#props').innerHTML=`<h3>영역 지우기</h3>
+  <div class="btns" style="margin-bottom:10px"><button class="${tool==='lasso'?'pri':''}" onclick="tool=cutTool='lasso';region=rr=null;panel();draw()">올가미(자유형)</button><button class="${tool==='rect'?'pri':''}" onclick="tool=cutTool='rect';region=rr=null;panel();draw()">사각형</button></div>
+  <div style="margin-bottom:10px">대상: <b>${sel?(sel.name||NAMES[sel.t]):'없음'}</b>${sel&&sel.locked?' 🔒':''}</div>
+  <div class="btns" style="margin-bottom:10px"><button class="pri" onclick="applyCut(false)">영역 삭제</button><button onclick="applyCut(true)">영역만 남기기</button><button onclick="region=null;draw()">영역 해제</button></div>
+  <div style="color:var(--mu);font-size:12px;line-height:1.7">1. 지울 요소를 클릭하거나 레이어에서 선택<br>2. 캔버스에서 영역 그리기<br>&nbsp;&nbsp;&nbsp;사각형: Shift = 정사각형, 모서리·변을 끌어 크기 조절, 안쪽을 끌어 이동<br>3. 위 버튼 또는 Delete 키<br>도형, 텍스트, 그림은 이미지로 바뀐 뒤 지워져요. 되돌리기(Ctrl+Z)로 복구할 수 있어요.</div>`;
+}
+function setTab(t){
+  tab=t;tool=t==='pen'?'pen':t==='cut'?cutTool:'sel';if(t!=='cut')region=null;drag=null;
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  cv.style.cursor=tool==='sel'?'default':'crosshair';panel();draw();
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>setTab(b.dataset.t));
+let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',2200)}
+
 /* ---------- 자동 저장 (IndexedDB) ---------- */
 let ready=false,saveT;
 const DB=new Promise((res,rej)=>{const r=indexedDB.open('wpmaker',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -325,6 +460,9 @@ document.addEventListener('keydown',e=>{
   const t=e.target.tagName;if(t==='INPUT'&&e.target.type==='text'||t==='SELECT')return;
   if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();undo();return}
   if((e.ctrlKey||e.metaKey)&&e.key==='d'&&sel){e.preventDefault();dup(sel);return}
+  if(region&&(tool==='lasso'||tool==='rect')){
+    if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();applyCut(false);return}
+    if(e.key==='Escape'){region=null;draw();return}}
   if(!sel)return;
   if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();del(sel)}
   else if(e.key==='Escape')select(null);
