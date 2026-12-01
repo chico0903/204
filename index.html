@@ -22,7 +22,7 @@ input[type=text],input[type=number]{background:#2a2838;border:1px solid var(--ln
 main{flex:1;display:flex;min-height:0}
 #stage{flex:1;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;background:repeating-conic-gradient(#17161e 0 25%,#1a1922 0 50%) 0 0/24px 24px}
 #cv{box-shadow:0 8px 40px #0008;touch-action:none;cursor:default}
-#hint{position:absolute;pointer-events:none;color:#fff;text-align:center;font-size:15px;text-shadow:0 1px 6px #000a;line-height:1.7}
+#hint{position:absolute;pointer-events:none;color:#6b6880;text-align:center;font-size:15px;line-height:1.7}
 aside{width:272px;background:var(--pn);border-left:1px solid var(--ln);overflow:auto;display:flex;flex-direction:column}
 aside section{padding:12px;border-bottom:1px solid var(--ln)}
 aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
@@ -55,15 +55,16 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
     <option value="1170x2532">아이폰 1170×2532</option>
     <option value="custom">직접 입력…</option>
   </select>
-  <input type="color" id="c1" value="#1e1b4b" title="배경색 1">
+  <input type="color" id="c1" value="#ffffff" title="배경색 1">
   <input type="color" id="c2" value="#6d28d9" title="배경색 2">
-  <select id="bgm"><option value="grad">그라데이션</option><option value="solid">단색</option></select>
+  <select id="bgm"><option value="solid" selected>단색</option><option value="grad">그라데이션</option></select>
   <span class="sp"></span>
   <button id="addImg">＋ 이미지</button>
   <button id="addTxt">T 텍스트</button>
   <button id="addRect">▭</button>
   <button id="addEll">◯</button>
   <button id="undo" title="Ctrl+Z">↶</button>
+  <button id="newp" title="새 작업 시작">새로 만들기</button>
   <button class="pri" id="exp">PNG 저장</button>
   <input type="file" id="file" accept="image/*" multiple hidden>
 </header>
@@ -87,6 +88,11 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
   <div class="btns" style="justify-content:flex-end;margin-top:12px"><button id="mCancel">취소</button><button class="pri" id="mOk">추가</button></div>
 </div></div>
 <div id="busy">처리 중…</div>
+<div id="resume"><span>이전에 작업하던 내용이 있어요. 이어서 할까요?</span>
+  <button class="pri" id="rYes">이어서 하기</button><button id="rNo">새로 시작</button></div>
+<style>
+#resume{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:none;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;background:var(--pn);border:1px solid var(--ac);border-radius:12px;padding:12px 16px;z-index:8;box-shadow:0 8px 30px #000a;width:max-content;max-width:94vw}
+</style>
 
 <script>
 const $=s=>document.querySelector(s);
@@ -133,7 +139,7 @@ function add(o){
 function addImg(img,name){const k=Math.min(1,W*.6/img.width,H*.6/img.height);add({t:'img',img,w:img.width*k,h:img.height*k,name:name||'이미지'})}
 const NAMES={rect:'사각형',ell:'원',text:'텍스트',img:'이미지'};
 function select(o){sel=o||null;panel();layers();draw()}
-function push(){hist.push(objs.map(o=>({...o})));if(hist.length>60)hist.shift()}
+function push(){hist.push(objs.map(o=>({...o})));if(hist.length>60)hist.shift();save()}
 function undo(){if(hist.length<2)return;hist.pop();objs=hist[hist.length-1].map(o=>({...o}));sel=null;panel();layers();draw()}
 function del(o){objs=objs.filter(x=>x!==o);if(sel===o)sel=null;push();panel();layers();draw()}
 function dup(o){const c={...o,id:uid++,x:o.x+30,y:o.y+30,locked:false,name:(o.name||NAMES[o.t])+' 복사'};objs.push(c);push();select(c)}
@@ -267,6 +273,30 @@ async function handleFile(f){if(f&&f.type.startsWith('image'))openModal(await lo
 const reAI=async o=>{const r=await aiCut(o.img);if(r){o.img=r;push();draw()}};
 const reColor=o=>openModal(o.img,o);
 
+/* ---------- 자동 저장 (IndexedDB) ---------- */
+let ready=false,saveT;
+const DB=new Promise((res,rej)=>{const r=indexedDB.open('wpmaker',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const kv=async(mode,fn)=>{const db=await DB;return new Promise((res,rej)=>{const q=fn(db.transaction('kv',mode).objectStore('kv'));q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
+const urls=new WeakMap();
+const imgUrl=img=>{if(!urls.has(img)){const c=document.createElement('canvas');c.width=img.width;c.height=img.height;c.getContext('2d').drawImage(img,0,0);urls.set(img,c.toDataURL('image/webp',.92))}return urls.get(img)};
+function save(){
+  if(!ready)return;clearTimeout(saveT);
+  saveT=setTimeout(()=>{kv('readwrite',s=>s.put({W,H,c1:$('#c1').value,c2:$('#c2').value,bgm:$('#bgm').value,uid,
+    objs:objs.map(o=>{const c={...o};if(o.t==='img'){delete c.img;c.src=imgUrl(o.img)}return c})},'project')).catch(()=>{})},400);
+}
+async function restore(p){
+  W=p.W;H=p.H;$('#c1').value=p.c1;$('#c2').value=p.c2;$('#bgm').value=p.bgm;uid=p.uid;
+  const sz=$('#size'),v=W+'x'+H;
+  if(![...sz.options].some(o=>o.value===v)){const op=new Option(`${W}×${H}`,v);sz.add(op,sz.options[sz.options.length-1])}
+  sz.value=v;objs=[];
+  for(const o of p.objs){if(o.src){o.img=await loadImg(await (await fetch(o.src)).blob());urls.set(o.img,o.src);delete o.src}objs.push(o)}
+  hist=[];sel=null;push();fit();panel();layers();
+}
+$('#rYes').onclick=async()=>{$('#resume').style.display='none';await restore(window._p);ready=true};
+$('#rNo').onclick=()=>{$('#resume').style.display='none';ready=true;save()};
+$('#newp').onclick=()=>{if(objs.length&&!confirm('지금 작업을 지우고 새로 시작할까요?'))return;objs=[];sel=null;hist=[];push();panel();layers();draw()};
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+
 /* ---------- 이벤트 ---------- */
 $('#addImg').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{for(const f of e.target.files)await handleFile(f);e.target.value=''};
@@ -274,12 +304,12 @@ $('#addTxt').onclick=()=>add({t:'text',text:'텍스트',s:140,c:'#ffffff',f:'고
 $('#addRect').onclick=()=>add({t:'rect',w:500,h:300,c:'#f472b6'});
 $('#addEll').onclick=()=>add({t:'ell',w:400,h:400,c:'#38bdf8'});
 $('#undo').onclick=undo;
-['c1','c2','bgm'].forEach(i=>$('#'+i).oninput=()=>draw());
+['c1','c2','bgm'].forEach(i=>$('#'+i).oninput=()=>{draw();save()});
 $('#size').onchange=e=>{
   let v=e.target.value;
   if(v==='custom'){v=prompt('가로x세로 (예: 2000x1200)',`${W}x${H}`);if(!v){e.target.value=`${W}x${H}`;return}}
   const m=v.match(/(\d+)\s*[x×]\s*(\d+)/i);if(!m)return;
-  W=Math.min(8000,+m[1]);H=Math.min(8000,+m[2]);fit();
+  W=Math.min(8000,+m[1]);H=Math.min(8000,+m[2]);fit();save();
 };
 $('#exp').onclick=()=>{
   const keep=sel;sel=null;draw(false);
@@ -304,6 +334,12 @@ document.addEventListener('keydown',e=>{
 });
 addEventListener('resize',fit);
 push();layers();panel();fit();
+(async()=>{
+  let p=null;
+  try{p=await kv('readonly',s=>s.get('project'))}catch(e){}
+  if(p&&p.objs&&p.objs.length){window._p=p;$('#resume').style.display='flex'}
+  else ready=true;
+})();
 </script>
 </body>
 </html>
