@@ -33,7 +33,9 @@ aside h3{margin:0 0 8px;font-size:13px;color:var(--mu);font-weight:600}
 .ly{display:flex;align-items:center;gap:4px;padding:5px 6px;border-radius:8px;cursor:pointer;border:1px solid transparent}
 .ly:hover{background:#262435}.ly.on{background:#2d2547;border-color:var(--ac)}
 .ly span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ly button{padding:1px 5px;background:none;border:0;opacity:.75}.ly button:hover{opacity:1}
+.ly button{padding:5px 9px;background:none;border:0;opacity:.8}.ly button:hover{opacity:1;background:#363348}
+.gr{cursor:grab;touch-action:none;padding:4px 6px;color:var(--mu);font-size:16px;user-select:none}
+.ly.over{outline:2px dashed var(--ac)}
 .ly.off span{opacity:.4}
 #modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:9}
 #modal .box{background:var(--pn);border:1px solid var(--ln);border-radius:14px;padding:18px;width:min(380px,92vw)}
@@ -266,7 +268,7 @@ function panel(){
 }
 function layers(){
   $('#hint').style.display=objs.length?'none':'block';
-  $('#layers').innerHTML=objs.length?[...objs].reverse().map(o=>`<div class="ly ${o===sel?'on':''} ${o.hidden?'off':''}" onclick="select(objs.find(x=>x.id==${o.id}))">
+  $('#layers').innerHTML=objs.length?[...objs].reverse().map(o=>`<div class="ly ${o===sel?'on':''} ${o.hidden?'off':''}" data-id="${o.id}" onclick="select(objs.find(x=>x.id==${o.id}))"><b class="gr" title="끌어서 순서 변경">⠿</b>
     <span>${o.t==='img'?'🖼':o.t==='text'?'T':o.t==='rect'?'▭':o.t==='stroke'?'✏️':'◯'} ${o.name||NAMES[o.t]}${o.t==='text'?': '+o.text:''}</span>
     <button title="앞으로" onclick="event.stopPropagation();move(find(${o.id}),1)">▲</button>
     <button title="뒤로" onclick="event.stopPropagation();move(find(${o.id}),-1)">▼</button>
@@ -274,6 +276,22 @@ function layers(){
     <button title="잠금" onclick="event.stopPropagation();toggle(find(${o.id}),'locked')">${o.locked?'🔒':'🔓'}</button></div>`).join(''):'<div style="color:var(--mu);font-size:13px">아직 요소가 없어요</div>';
 }
 const find=id=>objs.find(o=>o.id===id);
+(()=>{ // 레이어 끌어서 순서 바꾸기
+  const L=$('#layers');let d=null;
+  L.addEventListener('pointerdown',e=>{
+    const g=e.target.closest('.gr');if(!g)return;e.preventDefault();
+    const row=g.closest('.ly');d={o:find(+row.dataset.id),row,t:null};row.style.opacity='.5';g.setPointerCapture(e.pointerId)});
+  L.addEventListener('pointermove',e=>{
+    if(!d)return;
+    const r=document.elementsFromPoint(e.clientX,e.clientY).find(x=>x.classList&&x.classList.contains('ly'));
+    L.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));d.t=null;
+    if(r&&r!==d.row){r.classList.add('over');d.t=find(+r.dataset.id)}});
+  const end=()=>{
+    if(!d)return;const{o,t}=d;d=null;
+    if(t&&t!==o){const to=objs.indexOf(t);objs.splice(objs.indexOf(o),1);objs.splice(to,0,o);push()}
+    layers();draw()};
+  L.addEventListener('pointerup',end);L.addEventListener('pointercancel',end);
+})();
 function fitCanvas(o){const k=Math.max(W/o.w,H/o.h);if(o.t==='text'){o.s*=k;meas(o)}else{o.w*=k;o.h*=k}o.x=W/2;o.y=H/2;push();draw()}
 function center(o){o.x=W/2;o.y=H/2;push();draw()}
 
